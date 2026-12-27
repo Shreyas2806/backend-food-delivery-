@@ -1,0 +1,12 @@
+fastapi==0.141.1
+uvicorn==0.52.1
+SQLAlchemy==2.0.41
+psycopg[binary]==3.2.9
+alembic==1.16.2
+pydantic[email]==2.11.7
+pydantic-settings==2.10.1
+PyJWT==2.10.1
+pwdlib[argon2]==0.2.1
+redis==5.2.1
+celery==5.4.0
+openai==1.109.1

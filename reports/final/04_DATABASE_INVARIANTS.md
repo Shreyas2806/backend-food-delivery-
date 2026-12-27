@@ -1,0 +1,7 @@
+# Data integrity
+
+The old assigned-order predicate counted every rider assignment. It now groups accepted offers for active orders and detects multiple wins. Delivered rider IDs are retained for history. An illegal cancelled assignment or terminal pending reservation is still flagged. An expired attempt is no longer counted merely because a later valid offer won. Accepted offers must have a matching rider and a pre-expiry acceptance. Payment checks count successful effects by order. History checks order by time and ID and enforce legal edges and predecessor continuity.
+
+Both 300-order runs had zero counts for all eleven service checks. Independent read-only SQL found 300 unique customers, 300 pickup and delivery timestamps, zero orders without one correct successful payment, zero orders without one matching valid accepted offer, zero wrong five-stage histories, zero remaining active counters and 100 riders. The simulator also checked overlap-based occupancy, duplicate acceptance and out-of-fleet riders.
+
+Test fixtures include expired then reassigned, committed active assignments, delivery history and a deliberately flushed counter mismatch rolled back in a private test transaction. The existing partial unique indexes prohibit committing multiple accepted offers for one order. No constraint was removed to create impossible records. A complete missing-history detector is not part of the generic service. Independent lifecycle queries cover this on the simulated data. No migration was needed.

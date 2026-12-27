@@ -1,0 +1,9 @@
+import os
+
+
+HOST = os.getenv("LOCUST_HOST", "http://localhost:8000")
+SMOKE_USERS = int(os.getenv("LOCUST_SMOKE_USERS", "10"))
+MODERATE_USERS = int(os.getenv("LOCUST_MODERATE_USERS", "50"))
+EVALUATION_USERS = int(os.getenv("LOCUST_EVALUATION_USERS", "100"))
+SOAK_DURATION_SECONDS = int(os.getenv("LOCUST_SOAK_SECONDS", "900"))
+REQUEST_TIMEOUT_SECONDS = float(os.getenv("LOCUST_REQUEST_TIMEOUT", "10"))

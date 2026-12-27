@@ -1,0 +1,220 @@
+services:
+  db:
+    image: postgres:16
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+      POSTGRES_DB: ${POSTGRES_DB}
+    volumes:
+      - tomato_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $$POSTGRES_USER -d $$POSTGRES_DB"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+  redis:
+    image: redis:7.4-alpine
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+  rabbitmq:
+    hostname: rabbitmq
+    image: rabbitmq:4.4.2-management
+    environment:
+      RABBITMQ_DEFAULT_USER: ${RABBITMQ_USER:-tomato}
+      RABBITMQ_DEFAULT_PASS: ${RABBITMQ_PASSWORD:?Set RABBITMQ_PASSWORD in .env}
+      RABBITMQ_DEFAULT_VHOST: ${RABBITMQ_VHOST:-tomato}
+    ports:
+      - "127.0.0.1:15672:15672"
+    volumes:
+      - rabbitmq_data:/var/lib/rabbitmq
+    healthcheck:
+      test: ["CMD", "rabbitmq-diagnostics", "-q", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+  api:
+    build: .
+    env_file: .env
+    depends_on:
+      db:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    ports:
+      - "8000:8000"
+    command: ["sh", "-c", "alembic upgrade head && exec python -m uvicorn app.main:app --host 0.0.0.0 --port 8000"]
+  outbox-worker:
+    build: .
+    environment: &worker_env
+      POSTGRES_USER: ${POSTGRES_USER}
+      POSTGRES_DB: ${POSTGRES_DB}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+      DB_HOST: ${DB_HOST}
+      DB_PORT: ${DB_PORT}
+      SERVICE_ROLE: worker
+      ENVIRONMENT: ${ENVIRONMENT}
+      REDIS_HOST: ${REDIS_HOST}
+      REDIS_PORT: ${REDIS_PORT}
+      REDIS_DB: ${REDIS_DB}
+      REDIS_PASSWORD: ${REDIS_PASSWORD}
+      REDIS_MAX_CONNECTIONS: ${REDIS_MAX_CONNECTIONS}
+      REDIS_SOCKET_TIMEOUT_SECONDS: ${REDIS_SOCKET_TIMEOUT_SECONDS}
+      REDIS_CONNECT_TIMEOUT_SECONDS: ${REDIS_CONNECT_TIMEOUT_SECONDS}
+      RIDER_LOCATION_TTL_SECONDS: ${RIDER_LOCATION_TTL_SECONDS}
+      RIDER_LOCATION_UPDATE_INTERVAL_SECONDS: ${RIDER_LOCATION_UPDATE_INTERVAL_SECONDS}
+      RIDER_SEARCH_RADIUS_KM: ${RIDER_SEARCH_RADIUS_KM}
+      RIDER_MAX_SEARCH_RADIUS_KM: ${RIDER_MAX_SEARCH_RADIUS_KM}
+      RIDER_SEARCH_LIMIT: ${RIDER_SEARCH_LIMIT}
+      RIDER_CLEANUP_INTERVAL_SECONDS: ${RIDER_CLEANUP_INTERVAL_SECONDS}
+      RABBITMQ_HOST: ${RABBITMQ_HOST}
+      RABBITMQ_PORT: ${RABBITMQ_PORT}
+      RABBITMQ_USER: ${RABBITMQ_USER}
+      RABBITMQ_PASSWORD: ${RABBITMQ_PASSWORD}
+      RABBITMQ_VHOST: ${RABBITMQ_VHOST}
+      CELERY_BROKER_URL: ${CELERY_BROKER_URL:-}
+      DISPATCH_ROUND_COOLDOWN_SECONDS: ${DISPATCH_ROUND_COOLDOWN_SECONDS:-10}
+      CELERY_WORKER_CONCURRENCY: ${CELERY_WORKER_CONCURRENCY:-8}
+      CELERY_WORKER_PREFETCH_MULTIPLIER: ${CELERY_WORKER_PREFETCH_MULTIPLIER:-4}
+      DISPATCH_SEARCH_RADIUS_KM: ${DISPATCH_SEARCH_RADIUS_KM}
+      DISPATCH_MAX_RADIUS_KM: ${DISPATCH_MAX_RADIUS_KM}
+      DISPATCH_RADIUS_INCREMENT_KM: ${DISPATCH_RADIUS_INCREMENT_KM}
+      DISPATCH_OFFER_TIMEOUT_SECONDS: ${DISPATCH_OFFER_TIMEOUT_SECONDS}
+      DISPATCH_RETRY_INTERVAL_SECONDS: ${DISPATCH_RETRY_INTERVAL_SECONDS}
+      DISPATCH_MAX_RETRY_INTERVAL_SECONDS: ${DISPATCH_MAX_RETRY_INTERVAL_SECONDS}
+      DISPATCH_CANDIDATE_LIMIT: ${DISPATCH_CANDIDATE_LIMIT}
+      DISPATCH_RECOVERY_INTERVAL_SECONDS: ${DISPATCH_RECOVERY_INTERVAL_SECONDS}
+      OFFER_EXPIRATION_CHECK_INTERVAL_SECONDS: ${OFFER_EXPIRATION_CHECK_INTERVAL_SECONDS}
+      OUTBOX_POLL_INTERVAL_SECONDS: ${OUTBOX_POLL_INTERVAL_SECONDS}
+      OUTBOX_BATCH_SIZE: ${OUTBOX_BATCH_SIZE}
+      ENABLE_ORDER_BATCHING: ${ENABLE_ORDER_BATCHING:-false}
+      ENABLE_SURGE_AWARE_DISPATCH: ${ENABLE_SURGE_AWARE_DISPATCH:-false}
+    depends_on:
+      db:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+    command: ["python", "-m", "app.workers.outbox_worker"]
+  celery-worker:
+    build: .
+    environment: *worker_env
+    depends_on:
+      db:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+    command:
+      [
+        "celery",
+        "-A",
+        "app.core.celery_app.celery_app",
+        "worker",
+        "--without-mingle",
+        "--without-gossip",
+        "-Q",
+        "dispatch,offer_expiration,dispatch_recovery",
+        "--loglevel=info",
+        "--concurrency=${CELERY_WORKER_CONCURRENCY:-8}",
+        "--prefetch-multiplier=${CELERY_WORKER_PREFETCH_MULTIPLIER:-4}",
+      ]
+  celery-beat:
+    build: .
+    environment: *worker_env
+    depends_on:
+      db:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+    command: ["celery", "-A", "app.core.celery_app.celery_app", "beat", "--loglevel=info", "--schedule=/tmp/celerybeat-schedule"]
+  location-cleanup:
+    build: .
+    environment: *worker_env
+    depends_on:
+      redis:
+        condition: service_healthy
+    command: ["python", "-m", "app.workers.location_cleanup"]
+  test-db:
+    profiles: [test]
+    image: postgres:16
+    environment:
+      POSTGRES_USER: tomato_test
+      POSTGRES_PASSWORD: tomato_test
+      POSTGRES_DB: tomato_test
+    ports:
+      - "127.0.0.1:5433:5432"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U tomato_test -d tomato_test"]
+      interval: 3s
+      timeout: 5s
+      retries: 20
+  test-redis:
+    profiles: [test]
+    image: redis:7.4-alpine
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+  test-rabbitmq:
+    hostname: test-rabbitmq
+    profiles: [test]
+    image: rabbitmq:4.4.2-alpine
+    environment:
+      RABBITMQ_DEFAULT_USER: tomato_test
+      RABBITMQ_DEFAULT_PASS: tomato_test
+      RABBITMQ_DEFAULT_VHOST: tomato_test
+    healthcheck:
+      test: ["CMD", "rabbitmq-diagnostics", "-q", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+  test:
+    profiles: [test]
+    build: .
+    environment:
+      ENVIRONMENT: test
+      NVIDIA_API_KEY: ""
+      LLM_MODEL: ""
+      LLM_BASE_URL: https://integrate.api.nvidia.com/v1
+      JWT_SECRET_KEY: isolated-test-secret
+      PAYMENT_WEBHOOK_SECRET: isolated-webhook-secret
+      CELERY_BROKER_URL: ""
+      PYTHONDONTWRITEBYTECODE: "1"
+      TEST_DATABASE_URL: postgresql+psycopg://tomato_test:tomato_test@test-db:5432/tomato_test
+      REDIS_HOST: test-redis
+      REDIS_PORT: "6379"
+      REDIS_DB: "0"
+      REDIS_PASSWORD: ""
+      RABBITMQ_HOST: test-rabbitmq
+      RABBITMQ_PORT: "5672"
+      RABBITMQ_USER: tomato_test
+      RABBITMQ_PASSWORD: tomato_test
+      RABBITMQ_VHOST: tomato_test
+      ENABLE_EVAL_ENDPOINTS: "true"
+      PYTHONPATH: /service
+    depends_on:
+      test-db:
+        condition: service_healthy
+      test-redis:
+        condition: service_healthy
+      test-rabbitmq:
+        condition: service_healthy
+    volumes:
+      - ./app:/service/app:ro
+      - ./tests:/service/tests:ro
+      - ./scripts:/service/scripts:ro
+      - ./load_tests:/service/load_tests:ro
+      - ./alembic:/service/alembic:ro
+      - ./alembic.ini:/service/alembic.ini:ro
+    command: ["pytest", "-q", "-p", "no:cacheprovider"]
+volumes:
+  tomato_data:
+  rabbitmq_data:

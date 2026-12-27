@@ -1,0 +1,29 @@
+{
+  "execution_date": "2026-12-27",
+  "environment": "Docker Compose isolated test stack",
+  "test_database": "PostgreSQL 16",
+  "test_redis": "Redis 7.4",
+  "test_broker": "RabbitMQ 4.4",
+  "pytest": {
+    "passed": 168,
+    "failed": 0,
+    "skipped": 0,
+    "warnings": 1,
+    "duration_seconds": 196.35
+  },
+  "coverage": null,
+  "api": null,
+  "dispatch": null,
+  "tracking": null,
+  "database": null,
+  "simulation": null,
+  "failure_recovery": null,
+  "actual_bottlenecks": [],
+  "remaining_limitations": [
+    "No live 300-order workload was executed",
+    "No Locust benchmark was executed",
+    "No live dependency fault-injection benchmark was executed",
+    "No real NVIDIA provider smoke test was executed",
+    "Code coverage was not measured"
+  ]
+}
